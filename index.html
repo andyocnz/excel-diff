@@ -1,0 +1,734 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Excel Diff</title>
+  <script src="https://cdn.jsdelivr.net/npm/xlsx@0.18.5/dist/xlsx.full.min.js"></script>
+  <style>
+    *, *::before, *::after { box-sizing: border-box; margin: 0; padding: 0; }
+
+    :root {
+      --bg:          #f1f5f9;
+      --surface:     #ffffff;
+      --border:      #e2e8f0;
+      --text:        #0f172a;
+      --muted:       #64748b;
+      --ink:         #1e293b;
+      --primary:     #2563eb;
+      --primary-dim: #dbeafe;
+      --add-bg:      #dcfce7;
+      --add-fg:      #15803d;
+      --rm-bg:       #fee2e2;
+      --rm-fg:       #b91c1c;
+      --chg-bg:      #fef9c3;
+      --chg-fg:      #92400e;
+      --row-h:       34px;
+      --hdr1-h:      38px;    /* file-name row height */
+      --hdr2-h:      28px;    /* col-letter row height */
+    }
+
+    html, body { height: 100%; }
+
+    body {
+      font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;
+      background: var(--bg);
+      color: var(--text);
+      display: flex;
+      flex-direction: column;
+    }
+
+    /* ── Topbar ───────────────────────────────────── */
+    .topbar {
+      background: var(--ink);
+      color: #fff;
+      padding: 13px 28px;
+      display: flex;
+      align-items: center;
+      gap: 14px;
+      flex-shrink: 0;
+    }
+    .topbar-logo { font-size: 1.5rem; line-height: 1; }
+    .topbar h1 { font-size: 1.1rem; font-weight: 700; letter-spacing: -0.02em; }
+    .topbar p { font-size: 0.75rem; color: #94a3b8; margin-top: 2px; }
+
+    /* ── Main wrapper ─────────────────────────────── */
+    /* No max-width — use full ultrawide width */
+    .wrap {
+      padding: 16px 20px;
+      display: flex;
+      flex-direction: column;
+      gap: 12px;
+      flex: 1;
+      min-height: 0;
+    }
+
+    /* ── Upload zones ─────────────────────────────── */
+    .upload-row {
+      display: grid;
+      grid-template-columns: 1fr 1fr;
+      gap: 14px;
+      flex-shrink: 0;
+    }
+    .drop-zone {
+      position: relative;
+      border: 2px dashed var(--border);
+      border-radius: 12px;
+      background: var(--surface);
+      padding: 20px;
+      text-align: center;
+      cursor: pointer;
+      transition: border-color .15s, background .15s;
+    }
+    .drop-zone input[type=file] {
+      position: absolute; inset: 0; opacity: 0;
+      cursor: pointer; width: 100%; height: 100%;
+    }
+    .drop-zone:hover, .drop-zone.over { border-color: var(--primary); background: var(--primary-dim); }
+    .drop-zone.loaded { border-style: solid; border-color: var(--primary); background: var(--primary-dim); }
+    .dz-icon { font-size: 1.8rem; line-height: 1; margin-bottom: 6px; }
+    .dz-title { font-weight: 700; font-size: 0.9rem; color: var(--ink); }
+    .dz-hint { font-size: 0.76rem; color: var(--muted); margin-top: 3px; }
+    .dz-file { font-size: 0.82rem; font-weight: 700; color: var(--primary); margin-top: 4px; }
+    .dz-meta { font-size: 0.7rem; color: var(--muted); margin-top: 1px; }
+
+    /* ── Sheet tabs ───────────────────────────────── */
+    .sheet-bar {
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: 10px;
+      padding: 8px 12px;
+      display: flex;
+      align-items: center;
+      flex-wrap: wrap;
+      gap: 6px;
+      flex-shrink: 0;
+    }
+    .sheet-bar-label {
+      font-size: 0.68rem; font-weight: 700;
+      text-transform: uppercase; letter-spacing: .07em;
+      color: var(--muted); margin-right: 4px; flex-shrink: 0;
+    }
+    .stab {
+      padding: 3px 11px; border-radius: 20px; font-size: 0.77rem;
+      font-weight: 600; cursor: pointer; border: 1.5px solid transparent;
+      background: #f1f5f9; color: #475569;
+      display: flex; align-items: center; gap: 5px;
+      transition: all .12s; user-select: none; white-space: nowrap;
+    }
+    .stab:hover { background: #e2e8f0; }
+    .stab.active { border-color: var(--primary); background: var(--primary-dim); color: #1d4ed8; }
+    .stab.stab-a { border-color: #fca5a5; background: var(--rm-bg); color: var(--rm-fg); }
+    .stab.stab-b { border-color: #86efac; background: var(--add-bg); color: var(--add-fg); }
+    .stab-badge { font-size: 0.62rem; padding: 1px 4px; border-radius: 6px; background: rgba(0,0,0,.1); }
+
+    /* ── Toolbar ──────────────────────────────────── */
+    .toolbar {
+      display: flex; align-items: center; flex-wrap: wrap; gap: 10px;
+      background: var(--surface); border: 1px solid var(--border);
+      border-radius: 10px; padding: 9px 14px; flex-shrink: 0;
+    }
+    .pills { display: flex; gap: 8px; flex-wrap: wrap; align-items: center; }
+    .pill { display: flex; align-items: center; gap: 5px; padding: 3px 10px; border-radius: 20px; font-size: 0.77rem; font-weight: 700; }
+    .dot { width: 7px; height: 7px; border-radius: 50%; flex-shrink: 0; }
+    .pill-chg { background: var(--chg-bg); color: var(--chg-fg); }
+    .pill-chg .dot { background: #ca8a04; }
+    .pill-add { background: var(--add-bg); color: var(--add-fg); }
+    .pill-add .dot { background: #16a34a; }
+    .pill-rm  { background: var(--rm-bg);  color: var(--rm-fg);  }
+    .pill-rm  .dot { background: #dc2626; }
+    .same-note { font-size: 0.73rem; color: var(--muted); }
+    .spacer { flex: 1; }
+    .legend { display: flex; gap: 12px; flex-wrap: wrap; align-items: center; }
+    .legend-item { display: flex; align-items: center; gap: 4px; font-size: 0.7rem; color: var(--muted); }
+    .swatch { width: 10px; height: 10px; border-radius: 2px; flex-shrink: 0; }
+    .btn-toggle {
+      padding: 6px 14px; border-radius: 7px; border: 1.5px solid var(--border);
+      background: var(--surface); color: var(--muted); font-size: 0.78rem;
+      font-weight: 600; cursor: pointer; transition: all .12s; font-family: inherit;
+    }
+    .btn-toggle:hover { border-color: var(--ink); color: var(--ink); }
+    .btn-toggle.on { background: var(--ink); color: #fff; border-color: var(--ink); }
+
+    /* ── Two-panel comparison ─────────────────────── */
+    .panels-wrapper {
+      display: flex;
+      border: 1px solid var(--border);
+      border-radius: 12px;
+      overflow: hidden;
+      flex: 1;        /* takes remaining vertical space */
+      min-height: 0;  /* allow flex child to shrink */
+      background: #cbd5e1; /* divider color bleeds through */
+    }
+
+    .panel {
+      flex: 1;
+      overflow: auto;
+      background: var(--surface);
+      min-width: 0;
+      /* Custom scrollbar styling */
+      scrollbar-width: thin;
+      scrollbar-color: #cbd5e1 transparent;
+    }
+    .panel::-webkit-scrollbar { width: 8px; height: 8px; }
+    .panel::-webkit-scrollbar-track { background: transparent; }
+    .panel::-webkit-scrollbar-thumb { background: #cbd5e1; border-radius: 4px; }
+    .panel::-webkit-scrollbar-thumb:hover { background: #94a3b8; }
+    .panel::-webkit-scrollbar-corner { background: transparent; }
+
+    .panel-divider {
+      width: 5px;
+      background: #cbd5e1;
+      flex-shrink: 0;
+      cursor: col-resize;
+      transition: background .15s;
+    }
+    .panel-divider:hover { background: #94a3b8; }
+
+    /* ── Table inside each panel ──────────────────── */
+    table {
+      border-collapse: collapse;
+      font-size: 0.8rem;
+      /* No width:100% — let columns size to content */
+    }
+
+    th, td {
+      padding: 0 10px;
+      height: var(--row-h);
+      border: 1px solid #f1f5f9;
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
+      max-width: 280px;
+      vertical-align: middle;
+    }
+
+    /* File-name header (sticky top: 0) */
+    thead tr.hdr-file th {
+      height: var(--hdr1-h);
+      position: sticky;
+      top: 0;
+      z-index: 6;
+      background: var(--ink);
+      color: #fff;
+      font-size: 0.85rem;
+      font-weight: 700;
+      border-color: #334155;
+      text-align: left;
+      padding: 0 14px;
+    }
+    thead tr.hdr-file th.rn { text-align: center; padding: 0; }
+
+    /* Column-letter header (sticky top: hdr1-h) */
+    thead tr.hdr-col th {
+      height: var(--hdr2-h);
+      position: sticky;
+      top: var(--hdr1-h);
+      z-index: 5;
+      background: #f0f4f8;
+      font-size: 0.68rem;
+      font-weight: 700;
+      color: var(--muted);
+      text-transform: uppercase;
+      letter-spacing: .05em;
+      border-color: var(--border);
+      text-align: center;
+    }
+
+    /* Row-number column (sticky left: 0) */
+    td.rn, th.rn {
+      position: sticky;
+      left: 0;
+      z-index: 4;
+      background: #f0f4f8 !important;
+      color: #94a3b8;
+      font-size: 0.68rem;
+      text-align: center;
+      width: 46px;
+      min-width: 46px;
+      border-right: 1px solid var(--border) !important;
+    }
+    thead th.rn { z-index: 7 !important; }
+
+    /* Fixed body row height so both panels stay aligned */
+    tbody tr { height: var(--row-h); }
+    tbody tr:hover td { filter: brightness(0.96); }
+
+    /* Diff cell colors */
+    td.chg {
+      background: var(--chg-bg) !important;
+      color: var(--chg-fg);
+      font-weight: 600;
+    }
+    tr.row-rm td      { background: var(--rm-bg) !important; }
+    tr.row-add td     { background: var(--add-bg) !important; }
+    tr.row-ghost td   { background: #fafafa !important; color: #d1d5db; }
+    tr.row-rm   td.rn { background: #ffdada !important; }
+    tr.row-add  td.rn { background: #bbf7d0 !important; }
+    tr.row-ghost td.rn { background: #f0f0f0 !important; }
+
+    /* ── Placeholder ──────────────────────────────── */
+    .placeholder {
+      padding: 80px 24px;
+      text-align: center;
+      color: var(--muted);
+    }
+    .placeholder .ph-icon { font-size: 3rem; margin-bottom: 12px; }
+    .placeholder p { font-size: 0.9rem; }
+
+    /* Initially hidden */
+    #output { display: none; flex-direction: column; gap: 12px; flex: 1; min-height: 0; }
+  </style>
+</head>
+<body>
+
+<div class="topbar">
+  <div class="topbar-logo">⚡</div>
+  <div>
+    <h1>Excel Diff</h1>
+    <p>Two panels · fully synchronized scrolling · everything runs in your browser</p>
+  </div>
+</div>
+
+<div class="wrap">
+
+  <!-- ── Upload ── -->
+  <div class="upload-row">
+    <div class="drop-zone" id="dz-a"
+         ondragover="dzOver(event,'a')" ondragleave="dzLeave('a')" ondrop="dzDrop(event,'a')">
+      <input type="file" accept=".xlsx,.xls,.csv" onchange="fileChosen(event,'a')">
+      <div class="dz-icon" id="dz-icon-a">📂</div>
+      <div class="dz-title">File A</div>
+      <div class="dz-hint" id="dz-hint-a">Drop here or click — .xlsx .xls .csv</div>
+    </div>
+    <div class="drop-zone" id="dz-b"
+         ondragover="dzOver(event,'b')" ondragleave="dzLeave('b')" ondrop="dzDrop(event,'b')">
+      <input type="file" accept=".xlsx,.xls,.csv" onchange="fileChosen(event,'b')">
+      <div class="dz-icon" id="dz-icon-b">📂</div>
+      <div class="dz-title">File B</div>
+      <div class="dz-hint" id="dz-hint-b">Drop here or click — .xlsx .xls .csv</div>
+    </div>
+  </div>
+
+  <!-- ── Output section ── -->
+  <div id="output">
+
+    <!-- Sheet tabs -->
+    <div class="sheet-bar">
+      <span class="sheet-bar-label">Sheets</span>
+      <div id="sheet-tabs" style="display:flex;flex-wrap:wrap;gap:6px;align-items:center;flex:1"></div>
+    </div>
+
+    <!-- Toolbar -->
+    <div class="toolbar">
+      <div class="pills" id="stat-pills"></div>
+      <div class="spacer"></div>
+      <div class="legend">
+        <div class="legend-item">
+          <div class="swatch" style="background:var(--chg-bg);border:1px solid #ca8a04"></div>Cell changed
+        </div>
+        <div class="legend-item">
+          <div class="swatch" style="background:var(--add-bg);border:1px solid #16a34a"></div>Row added (B only)
+        </div>
+        <div class="legend-item">
+          <div class="swatch" style="background:var(--rm-bg);border:1px solid #dc2626"></div>Row removed (A only)
+        </div>
+      </div>
+      <button class="btn-toggle" id="diff-btn" onclick="toggleDiffsOnly()">Show diffs only</button>
+    </div>
+
+    <!-- ── Two sync-scroll panels ── -->
+    <div class="panels-wrapper">
+      <div class="panel" id="panel-a">
+        <div class="placeholder">
+          <div class="ph-icon">☝️</div>
+          <p>Pick a sheet above</p>
+        </div>
+      </div>
+      <div class="panel-divider" id="divider"></div>
+      <div class="panel" id="panel-b">
+        <div class="placeholder">
+          <div class="ph-icon">☝️</div>
+          <p>Pick a sheet above</p>
+        </div>
+      </div>
+    </div>
+
+  </div>
+</div>
+
+<script>
+// ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+//  State
+// ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+const S = {
+  wb:       { a: null, b: null },
+  fname:    { a: '',   b: ''   },
+  sheet:    null,
+  diffsOnly: false,
+  cache:    {}
+};
+
+// ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+//  Synchronized scrolling
+// ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+let syncing = false;
+
+function initSync() {
+  const pA = document.getElementById('panel-a');
+  const pB = document.getElementById('panel-b');
+
+  function sync(src, dst) {
+    if (syncing) return;
+    syncing = true;
+    dst.scrollTop  = src.scrollTop;
+    dst.scrollLeft = src.scrollLeft;
+    requestAnimationFrame(() => { syncing = false; });
+  }
+
+  pA.addEventListener('scroll', () => sync(pA, pB));
+  pB.addEventListener('scroll', () => sync(pB, pA));
+}
+
+// ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+//  Resizable divider
+// ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+function initResizer() {
+  const divider = document.getElementById('divider');
+  const pA = document.getElementById('panel-a');
+  const pB = document.getElementById('panel-b');
+
+  let dragging = false, startX = 0, startW = 0;
+
+  divider.addEventListener('mousedown', e => {
+    dragging = true;
+    startX = e.clientX;
+    startW = pA.getBoundingClientRect().width;
+    document.body.style.cursor = 'col-resize';
+    document.body.style.userSelect = 'none';
+  });
+
+  document.addEventListener('mousemove', e => {
+    if (!dragging) return;
+    const dx = e.clientX - startX;
+    const wrapper = divider.parentElement;
+    const total = wrapper.getBoundingClientRect().width - 5; // minus divider
+    const newW = Math.max(200, Math.min(total - 200, startW + dx));
+    const newB = total - newW;
+    pA.style.flex = 'none';
+    pA.style.width = newW + 'px';
+    pB.style.flex = 'none';
+    pB.style.width = newB + 'px';
+  });
+
+  document.addEventListener('mouseup', () => {
+    if (!dragging) return;
+    dragging = false;
+    document.body.style.cursor = '';
+    document.body.style.userSelect = '';
+  });
+}
+
+// ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+//  Drag-drop / file loading
+// ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+function dzOver(e, s)     { e.preventDefault(); document.getElementById('dz-'+s).classList.add('over'); }
+function dzLeave(s)       { document.getElementById('dz-'+s).classList.remove('over'); }
+function dzDrop(e, s)     { e.preventDefault(); dzLeave(s); const f = e.dataTransfer.files[0]; if (f) readFile(f, s); }
+function fileChosen(e, s) { const f = e.target.files[0]; if (f) readFile(f, s); }
+
+function readFile(file, side) {
+  const reader = new FileReader();
+  reader.onload = ev => {
+    const wb = XLSX.read(new Uint8Array(ev.target.result), {
+      type: 'array', cellDates: true, cellNF: false, cellStyles: false
+    });
+    S.wb[side]    = wb;
+    S.fname[side] = file.name;
+    S.cache       = {};
+
+    const dz = document.getElementById('dz-' + side);
+    dz.classList.add('loaded');
+    document.getElementById('dz-icon-' + side).textContent = '✅';
+    document.getElementById('dz-hint-' + side).innerHTML =
+      `<div class="dz-file">${x(file.name)}</div>` +
+      `<div class="dz-meta">${wb.SheetNames.length} sheet(s) · ${fmtSize(file.size)}</div>`;
+
+    if (S.wb.a && S.wb.b) buildOutput();
+  };
+  reader.readAsArrayBuffer(file);
+}
+
+function fmtSize(b) {
+  return b < 1024 ? b + ' B' : b < 1048576 ? (b/1024).toFixed(1)+' KB' : (b/1048576).toFixed(1)+' MB';
+}
+
+// ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+//  Build output UI
+// ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+function buildOutput() {
+  document.getElementById('output').style.display = 'flex';
+
+  const sA = new Set(S.wb.a.SheetNames);
+  const sB = new Set(S.wb.b.SheetNames);
+  const all = [...new Set([...S.wb.a.SheetNames, ...S.wb.b.SheetNames])];
+
+  const tabs = document.getElementById('sheet-tabs');
+  tabs.innerHTML = '';
+  all.forEach(name => {
+    const inA = sA.has(name), inB = sB.has(name);
+    const tab = document.createElement('div');
+    tab.className = 'stab' + (!inA ? ' stab-b' : !inB ? ' stab-a' : '');
+    tab.dataset.sheet = name;
+    tab.innerHTML = x(name) +
+      (!inA ? ' <span class="stab-badge">only B</span>' :
+       !inB ? ' <span class="stab-badge">only A</span>' : '');
+    tab.onclick = () => openSheet(name);
+    tabs.appendChild(tab);
+  });
+
+  const first = all.find(n => sA.has(n) && sB.has(n)) ?? all[0];
+  openSheet(first);
+}
+
+// ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+//  Sheet selection
+// ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+function openSheet(name) {
+  S.sheet = name;
+  document.querySelectorAll('.stab').forEach(t =>
+    t.classList.toggle('active', t.dataset.sheet === name)
+  );
+
+  // Reset scroll position on sheet switch
+  document.getElementById('panel-a').scrollTop = 0;
+  document.getElementById('panel-b').scrollTop = 0;
+
+  const inA = S.wb.a.SheetNames.includes(name);
+  const inB = S.wb.b.SheetNames.includes(name);
+
+  if (!inA || !inB) {
+    renderOneSided(name, inA ? 'a' : 'b');
+    return;
+  }
+
+  if (!S.cache[name]) {
+    S.cache[name] = computeDiff(S.wb.a.Sheets[name], S.wb.b.Sheets[name]);
+  }
+  renderBothPanels(S.cache[name]);
+}
+
+// ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+//  Diff computation
+// ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+function ws2arr(ws) {
+  if (!ws || !ws['!ref']) return [];
+  return XLSX.utils.sheet_to_json(ws, { header: 1, defval: '', raw: false });
+}
+
+function computeDiff(wsA, wsB) {
+  const dA = ws2arr(wsA), dB = ws2arr(wsB);
+  const nRows = Math.max(dA.length, dB.length);
+  const nCols = Math.max(...dA.map(r => r.length), 0, ...dB.map(r => r.length), 0);
+
+  let cellsChanged = 0, rowsAdded = 0, rowsRemoved = 0, rowsSame = 0;
+  const rows = [];
+
+  for (let r = 0; r < nRows; r++) {
+    const rA = dA[r] ?? [], rB = dB[r] ?? [];
+    const onlyA = r >= dB.length, onlyB = r >= dA.length;
+    if (onlyA) rowsRemoved++;
+    else if (onlyB) rowsAdded++;
+
+    const cells = [];
+    let hasDiff = onlyA || onlyB;
+
+    for (let c = 0; c < nCols; c++) {
+      const a = String(rA[c] ?? '');
+      const b = String(rB[c] ?? '');
+      const changed = !onlyA && !onlyB && a !== b;
+      if (changed) { cellsChanged++; hasDiff = true; }
+      cells.push({ a, b, changed });
+    }
+
+    if (!onlyA && !onlyB && !hasDiff) rowsSame++;
+    rows.push({ r, cells, onlyA, onlyB, hasDiff });
+  }
+
+  return { rows, nCols, cellsChanged, rowsAdded, rowsRemoved, rowsSame };
+}
+
+// ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+//  Render both panels
+// ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+function renderBothPanels(d) {
+  updatePills(d);
+  const visible = S.diffsOnly ? d.rows.filter(r => r.hasDiff) : d.rows;
+  const cols    = Array.from({ length: d.nCols }, (_, i) => colLetter(i));
+
+  document.getElementById('panel-a').innerHTML = buildPanel(visible, cols, 'a', S.fname.a);
+  document.getElementById('panel-b').innerHTML = buildPanel(visible, cols, 'b', S.fname.b);
+}
+
+function buildPanel(rows, cols, side, fname) {
+  const color = side === 'a' ? '#93c5fd' : '#86efac';
+  const nC    = cols.length || 1;
+
+  let h = `<table>
+  <thead>
+    <tr class="hdr-file">
+      <th class="rn" rowspan="2"></th>
+      <th colspan="${nC}" style="color:${color}">${x(fname)}</th>
+    </tr>
+    <tr class="hdr-col">
+      ${cols.map(c => `<th>${c}</th>`).join('') || '<th>—</th>'}
+    </tr>
+  </thead>
+  <tbody>`;
+
+  if (rows.length === 0) {
+    h += `<tr><td class="rn">—</td>
+      <td colspan="${nC}" style="text-align:center;padding:52px;color:#94a3b8;font-style:italic">
+        ${S.diffsOnly ? '✅ Sheets are identical — no differences found!' : 'Sheet is empty'}
+      </td></tr>`;
+  } else {
+    rows.forEach(row => {
+      // Determine row class for this panel's side
+      let rc = '';
+      if (side === 'a') {
+        if (row.onlyA) rc = 'row-rm';
+        else if (row.onlyB) rc = 'row-ghost';
+      } else {
+        if (row.onlyB) rc = 'row-add';
+        else if (row.onlyA) rc = 'row-ghost';
+      }
+
+      h += `<tr class="${rc}"><td class="rn">${row.r + 1}</td>`;
+
+      const isGhost = (side === 'a' && row.onlyB) || (side === 'b' && row.onlyA);
+
+      row.cells.forEach(cell => {
+        const val   = side === 'a' ? cell.a : cell.b;
+        const chgCls = !isGhost && cell.changed ? ' chg' : '';
+        if (isGhost) {
+          h += `<td class="ghost-cell">—</td>`;
+        } else {
+          h += `<td class="${chgCls.trim()}" title="${x(val)}">${x(val)}</td>`;
+        }
+      });
+
+      h += `</tr>`;
+    });
+  }
+
+  h += `</tbody></table>`;
+  return h;
+}
+
+// ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+//  Render one-sided sheet
+// ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+function renderOneSided(name, side) {
+  const wb   = S.wb[side];
+  const data = ws2arr(wb.Sheets[name]);
+  const nC   = Math.max(...data.map(r => r.length), 0);
+  const cols  = Array.from({ length: nC }, (_, i) => colLetter(i));
+
+  const pills = document.getElementById('stat-pills');
+  const cls   = side === 'a' ? 'pill-rm' : 'pill-add';
+  pills.innerHTML = `<div class="pill ${cls}"><div class="dot"></div>
+    Sheet exists only in File ${side.toUpperCase()}</div>`;
+
+  const rowCls   = side === 'a' ? 'row-rm' : 'row-add';
+  const color    = side === 'a' ? '#93c5fd' : '#86efac';
+  const other    = side === 'a' ? 'b' : 'a';
+  const otherClr = other === 'a' ? '#93c5fd' : '#86efac';
+
+  // Active panel — full data
+  let active = `<table><thead>
+    <tr class="hdr-file">
+      <th class="rn" rowspan="2"></th>
+      <th colspan="${nC||1}" style="color:${color}">${x(S.fname[side])}</th>
+    </tr>
+    <tr class="hdr-col">
+      ${cols.map(c=>`<th>${c}</th>`).join('')||'<th>—</th>'}
+    </tr>
+  </thead><tbody>`;
+
+  data.forEach((row, ri) => {
+    active += `<tr class="${rowCls}"><td class="rn">${ri + 1}</td>`;
+    for (let c = 0; c < nC; c++) {
+      const v = String(row[c] ?? '');
+      active += `<td title="${x(v)}">${x(v)}</td>`;
+    }
+    active += `</tr>`;
+  });
+  active += `</tbody></table>`;
+
+  // Ghost panel — greyed out, sheet not found
+  let ghost = `<table><thead>
+    <tr class="hdr-file">
+      <th class="rn" rowspan="2"></th>
+      <th colspan="${nC||1}" style="color:${otherClr};opacity:.4;font-style:italic">
+        ${x(S.fname[other])} — sheet not present
+      </th>
+    </tr>
+    <tr class="hdr-col">
+      ${cols.map(c=>`<th style="color:#d1d5db">${c}</th>`).join('')||'<th>—</th>'}
+    </tr>
+  </thead><tbody>`;
+
+  data.forEach((_, ri) => {
+    ghost += `<tr class="row-ghost"><td class="rn">${ri + 1}</td>`;
+    for (let c = 0; c < nC; c++) ghost += `<td>—</td>`;
+    ghost += `</tr>`;
+  });
+  ghost += `</tbody></table>`;
+
+  document.getElementById('panel-' + side).innerHTML  = active;
+  document.getElementById('panel-' + other).innerHTML = ghost;
+}
+
+// ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+//  Summary pills
+// ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+function updatePills(d) {
+  const pl = (n, u) => `${n} ${u}${n !== 1 ? 's' : ''}`;
+  document.getElementById('stat-pills').innerHTML = `
+    <div class="pill pill-chg"><div class="dot"></div>${pl(d.cellsChanged,'cell change')}</div>
+    <div class="pill pill-add"><div class="dot"></div>${pl(d.rowsAdded,'row added')}</div>
+    <div class="pill pill-rm" ><div class="dot"></div>${pl(d.rowsRemoved,'row removed')}</div>
+    <span class="same-note">${pl(d.rowsSame,'row')} unchanged</span>
+  `;
+}
+
+// ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+//  Diffs-only toggle
+// ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+function toggleDiffsOnly() {
+  S.diffsOnly = !S.diffsOnly;
+  document.getElementById('diff-btn').classList.toggle('on', S.diffsOnly);
+  if (S.sheet && S.cache[S.sheet]) renderBothPanels(S.cache[S.sheet]);
+}
+
+// ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+//  Helpers
+// ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+function x(s) {
+  return String(s).replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;').replace(/"/g,'&quot;');
+}
+
+function colLetter(idx) {
+  let s = '', n = idx + 1;
+  while (n > 0) { s = String.fromCharCode(65 + (n-1)%26) + s; n = Math.floor((n-1)/26); }
+  return s;
+}
+
+// ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+//  Init
+// ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+initSync();
+initResizer();
+</script>
+</body>
+</html>
